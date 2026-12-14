@@ -1120,13 +1120,16 @@ func (tx *Tx) DeleteAll() error {
 		tx.wc.rbidxs = tx.db.idxs
 	}
 
+	// preserve the current live index definitions across repeated DeleteAll calls
+	curIdxs := tx.db.idxs
+
 	// now reset the live database trees
 	tx.db.keys = btreeNew(lessCtx(nil))
 	tx.db.exps = btreeNew(lessCtx(&exctx{tx.db}))
 	tx.db.idxs = make(map[string]*index)
 
 	// finally re-create the indexes
-	for name, idx := range tx.wc.rbidxs {
+	for name, idx := range curIdxs {
 		tx.db.idxs[name] = idx.clearCopy()
 	}
 
@@ -1546,6 +1549,9 @@ func (tx *Tx) Set(key, value string, opts *SetOptions) (previousValue string,
 	// Insert the item into the keys tree.
 	prev := tx.db.insertIntoDatabase(item)
 
+	if prev != nil && !prev.expired() {
+		previousValue, replaced = prev.val, true
+	}
 	// insert into the rollback map if there has not been a deleteAll.
 	if tx.wc.rbkeys == nil {
 		if prev == nil {
@@ -1563,9 +1569,6 @@ func (tx *Tx) Set(key, value string, opts *SetOptions) (previousValue string,
 			// same key.
 			if _, ok := tx.wc.rollbackItems[key]; !ok {
 				tx.wc.rollbackItems[key] = prev
-			}
-			if !prev.expired() {
-				previousValue, replaced = prev.val, true
 			}
 		}
 	}
